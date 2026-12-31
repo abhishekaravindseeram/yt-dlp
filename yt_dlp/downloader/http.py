@@ -43,7 +43,10 @@ class HttpFD(FileDownloader):
         headers = HTTPHeaderDict({'Accept-Encoding': 'identity'}, info_dict.get('http_headers'))
 
         is_test = self.params.get('test', False)
-        chunk_size = self._TEST_FILE_SIZE if is_test else (
+        is_live = info_dict.get('is_live')
+        # Chunked (Range-based) downloading cannot work for a live stream,
+        # whose bytes have no stable offsets to resume from
+        chunk_size = 0 if is_live else self._TEST_FILE_SIZE if is_test else (
             self.params.get('http_chunk_size')
             or info_dict.get('downloader_options', {}).get('http_chunk_size')
             or 0)
@@ -76,7 +79,14 @@ class HttpFD(FileDownloader):
         def establish_connection():
             ctx.chunk_size = (random.randint(int(chunk_size * 0.95), chunk_size)
                               if not is_test and chunk_size else chunk_size)
-            if ctx.resume_len > 0:
+            if ctx.resume_len > 0 and is_live:
+                # A live stream cannot be resumed by byte offset. Reconnect
+                # without a Range header and append the new data to the
+                # partial file instead of truncating what was already
+                # recorded when the server cannot honour the Range request
+                range_start = None
+                ctx.open_mode = 'ab'
+            elif ctx.resume_len > 0:
                 range_start = ctx.resume_len
                 if req_start is not None:
                     # offset the beginning of Range to be within request
@@ -114,6 +124,9 @@ class HttpFD(FileDownloader):
             has_range = range_start is not None
             if has_range:
                 request.headers['Range'] = f'bytes={int(range_start)}-{int_or_none(range_end) or ""}'
+            elif is_live:
+                # Drop any extractor-supplied Range header for the same reason
+                request.headers.pop('Range', None)
             # Establish connection
             try:
                 ctx.data = self.ydl.urlopen(request)

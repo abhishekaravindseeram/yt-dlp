@@ -24,6 +24,8 @@ TEST_SIZE = 10 * 1024
 
 
 class HTTPTestRequestHandler(http.server.BaseHTTPRequestHandler):
+    range_headers = []
+
     def log_message(self, format, *args):
         pass
 
@@ -55,6 +57,7 @@ class HTTPTestRequestHandler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(b'#' * size)
 
     def do_GET(self):
+        self.range_headers.append(self.headers.get('Range'))
         if self.path == '/regular':
             self.serve()
         elif self.path == '/no-content-length':
@@ -94,6 +97,27 @@ class TestHttpFD(unittest.TestCase):
 
     def test_regular(self):
         self.download_all({})
+
+    def test_live_resume_appends_without_range(self):
+        # A live HTTP stream cannot be resumed by byte offset: on retry the
+        # already-recorded partial file must be preserved and appended to,
+        # not truncated after a failed Range resume (issue #15352)
+        HTTPTestRequestHandler.range_headers = []
+        params = {'logger': FakeLogger()}
+        ydl = YoutubeDL(params)
+        downloader = HttpFD(ydl, params)
+        filename = 'testfile.mp4'
+        try_rm(filename)
+        try_rm(filename + '.part')
+        with open(filename + '.part', 'wb') as f:
+            f.write(b'#' * 100)
+        self.assertTrue(downloader.real_download(filename, {
+            'url': f'http://127.0.0.1:{self.port}/no-range',
+            'is_live': True,
+        }))
+        self.assertEqual(os.path.getsize(filename), 100 + TEST_SIZE)
+        self.assertEqual(HTTPTestRequestHandler.range_headers, [None])
+        try_rm(filename)
 
     def test_chunked(self):
         self.download_all({
