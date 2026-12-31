@@ -149,9 +149,13 @@ class HttpFD(FileDownloader):
                 if err.status == 416:
                     # Unable to resume (requested range not satisfiable)
                     try:
-                        # Open the connection again without the range header
-                        ctx.data = self.ydl.urlopen(
-                            Request(url, request_data, headers))
+                        # Open the connection again without the range header.
+                        # The Range header must be removed explicitly: it may
+                        # have been added to the shared headers object by the
+                        # failed request above, or supplied via http_headers
+                        request = Request(url, request_data, headers, extensions=request_extensions)
+                        request.headers.pop('Range', None)
+                        ctx.data = self.ydl.urlopen(request)
                         content_length = ctx.data.headers['Content-Length']
                     except HTTPError as err:
                         if err.status < 500 or err.status >= 600:
